@@ -1,21 +1,50 @@
-import nextcord
-from nextcord.ext.commands import Bot
+"""BP-BOT: a Discord bot for a Sleeper fantasy basketball league.
+
+Loads config from .env, builds a shared Sleeper client, and registers every
+cog in the cogs/ directory.
+"""
+
 import os
+
+import nextcord
 from dotenv import load_dotenv
+from nextcord.ext.commands import Bot
+
+from sleeper import SleeperClient
 
 load_dotenv()
-BOT_TOKEN = os.getenv('DISCORD_TOKEN')
 
-intents = nextcord.Intents.all()
+BOT_TOKEN = os.getenv("DISCORD_TOKEN")
+LEAGUE_ID = os.getenv("SLEEPER_LEAGUE_ID")
+GUILD_ID = os.getenv("DISCORD_GUILD_ID") or None
+
+if not BOT_TOKEN:
+    raise SystemExit("DISCORD_TOKEN is not set. Copy .env.example to .env and fill it in.")
+if not LEAGUE_ID:
+    raise SystemExit("SLEEPER_LEAGUE_ID is not set. Copy .env.example to .env and fill it in.")
+
+intents = nextcord.Intents.default()
 bot = Bot(intents=intents)
+
+# Shared, cached Sleeper client used by all cogs.
+bot.sleeper = SleeperClient(league_id=LEAGUE_ID)
+# Guild ID for fast, per-server slash command registration (optional).
+bot.guild_id = int(GUILD_ID) if GUILD_ID else None
+
 
 @bot.event
 async def on_ready():
-    print("The bot is now running!")
+    print(f"Logged in as {bot.user} (id: {bot.user.id})")
+    print(f"Serving Sleeper league {LEAGUE_ID}")
     print("------------------------")
 
-for cogpath in os.listdir("cogs"):
-    if cogpath.endswith(".py"):
-        bot.load_extension(f'cogs.{cogpath[:-3]}')
 
+def _load_cogs() -> None:
+    cogs_dir = os.path.join(os.path.dirname(__file__), "cogs")
+    for filename in os.listdir(cogs_dir):
+        if filename.endswith(".py") and not filename.startswith("_"):
+            bot.load_extension(f"cogs.{filename[:-3]}")
+
+
+_load_cogs()
 bot.run(BOT_TOKEN)
