@@ -36,7 +36,7 @@ class Power(Cog):
             rows.append(
                 "`{rank:<3} {pf:<8} {ppg:<7} {rec:<7} `{name}".format(
                     rank=f"{i:02d}",
-                    pf=f"{t.fpts:.0f}",
+                    pf=f"{t.fpts:.1f}",
                     ppg=f"{t.fpts / gp:.1f}",
                     rec=t.record,
                     name=_clip(t.name),

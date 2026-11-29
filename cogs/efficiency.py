@@ -55,8 +55,8 @@ class Efficiency(Cog):
                 "`{rank:<3} {eff:<6.1%} {sc:<8} {mx:<8} `{name}".format(
                     rank=f"{i:02d}",
                     eff=eff,
-                    sc=f"{t.fpts:.0f}",
-                    mx=f"{t.ppts:.0f}",
+                    sc=f"{t.fpts:.1f}",
+                    mx=f"{t.ppts:.1f}",
                     name=_clip(t.name),
                 )
             )
@@ -67,7 +67,7 @@ class Efficiency(Cog):
             color=EMBED_COLOR,
         )
         embed.set_footer(
-            text="Eff = points scored / max possible. Lineup decisions only, not game-picking."
+            text="Note: not 100% accurate due to Sleeper API limitations"
         )
         await inter.followup.send(embed=embed)
 

@@ -13,7 +13,27 @@ from typing import Any
 import requests
 
 BASE_URL = "https://api.sleeper.app/v1"
+GRAPHQL_URL = "https://api.sleeper.app/graphql"
 REQUEST_TIMEOUT = 20  # seconds
+
+# Sleeper's public v1 /matchups endpoint returns raw NBA game points, which for
+# this league's game-pick format do not match the picks that actually count
+# (they overcount and can even flip a matchup's winner). The internal GraphQL
+# `matchup_legs_raw` query returns the real picked-game scores; its weekly
+# totals reconcile exactly with each roster's official season fpts. It is
+# undocumented but works without authentication.
+_MATCHUP_LEGS_QUERY = """
+query ($lid: String!, $r: Int!) {
+  matchup_legs_raw(league_id: $lid, round: $r) {
+    roster_id
+    matchup_id
+    points
+    starters
+    players
+    starters_games
+  }
+}
+"""
 
 
 class SleeperError(RuntimeError):
@@ -100,6 +120,26 @@ class SleeperClient:
         except ValueError as exc:
             raise SleeperError(f"Sleeper returned non-JSON for {path}") from exc
 
+    def _graphql(self, query: str, variables: dict) -> Any:
+        try:
+            resp = self._session.post(
+                GRAPHQL_URL,
+                json={"query": query, "variables": variables},
+                timeout=REQUEST_TIMEOUT,
+            )
+        except requests.RequestException as exc:
+            raise SleeperError(f"Request to Sleeper failed: {exc}") from exc
+        if resp.status_code != 200:
+            raise SleeperError(f"Sleeper GraphQL returned HTTP {resp.status_code}")
+        try:
+            body = resp.json()
+        except ValueError as exc:
+            raise SleeperError("Sleeper GraphQL returned non-JSON") from exc
+        if body.get("errors"):
+            msgs = "; ".join(e.get("message", "") for e in body["errors"])
+            raise SleeperError(f"Sleeper GraphQL error: {msgs}")
+        return body.get("data", {})
+
     # ---- cached, rarely-changing data ----------------------------------
 
     def get_current_week(self) -> int:
@@ -167,7 +207,11 @@ class SleeperClient:
         return self.get_matchups_for_league(self.league_id, week)
 
     def get_matchups_for_league(self, league_id: str, week: int) -> list[dict]:
-        """Raw matchup entries for a week of any league, cached.
+        """Real picked-game matchup entries for a week of any league, cached.
+
+        Uses the GraphQL `matchup_legs_raw` query, whose points reflect the
+        picks that actually count (unlike the v1 /matchups endpoint). Each
+        entry has at least roster_id, matchup_id and points.
 
         Past seasons are immutable so their weeks stay cached for the whole
         process. The current league's weeks refresh after cache_ttl.
@@ -178,7 +222,8 @@ class SleeperClient:
         if key in self._matchup_cache:
             if not is_current or now - self._matchup_fetched_at[key] < self.cache_ttl:
                 return self._matchup_cache[key]
-        entries = self._get(f"league/{league_id}/matchups/{week}")
+        data = self._graphql(_MATCHUP_LEGS_QUERY, {"lid": league_id, "r": week})
+        entries = data.get("matchup_legs_raw") or []
         self._matchup_cache[key] = entries
         self._matchup_fetched_at[key] = now
         return entries

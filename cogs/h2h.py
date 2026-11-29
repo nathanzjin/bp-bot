@@ -92,15 +92,15 @@ class H2H(Cog):
         )
 
         # Per-meeting breakdown grouped by season.
-        lines = ["`Season  Wk  {a:<7} {b:<7} `".format(a=_short(name_a), b=_short(name_b))]
+        lines = ["`Season  Wk  {a:<8} {b:<8} `".format(a=_short(name_a), b=_short(name_b))]
         for m in h2h.meetings:
             mark = "W" if m.a_won else ("T" if m.tied else "L")
             lines.append(
-                "`{season:<7} {wk:<3} {a:<7} {b:<7} {res}`".format(
+                "`{season:<7} {wk:<3} {a:<8} {b:<8} {res}`".format(
                     season=m.season,
                     wk=m.week,
-                    a=f"{m.a_points:.0f}",
-                    b=f"{m.b_points:.0f}",
+                    a=f"{m.a_points:.1f}",
+                    b=f"{m.b_points:.1f}",
                     res=mark,
                 )
             )
@@ -143,7 +143,7 @@ def _label(managers: dict[str, str], aliases: dict[str, set[str]], owner_id: str
     return next(iter(names)) if names else owner_id
 
 
-def _short(name: str, width: int = 7) -> str:
+def _short(name: str, width: int = 8) -> str:
     return name if len(name) <= width else name[:width]
 
 
