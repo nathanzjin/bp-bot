@@ -58,22 +58,4 @@ cogs/
 
 ## Data notes and limitations
 
-The league uses an older "pick the games" format. A few things about the
-Sleeper API matter for what this bot can and cannot do:
-
-- **Reliable:** weekly matchup scoring (`points`, `starters_points`,
-  `players_points`), records, points for/against, and potential points. All
-  analysis here is built only on these, so it is accurate regardless of the
-  game-pick mechanic.
-- **Not available:** the API does not expose *which real NBA game* a manager
-  picked for a player. So "who picked the best game" style features are not
-  possible from the public API.
-- **Ambiguous zeros:** when a player is injured, the app may default to their
-  last game and the recorded fantasy points can be `0`. A genuine 0 and an
-  injury-defaulted 0 look identical through the API, so any per-player "points
-  left on the bench" analysis would be noisy and is intentionally avoided.
-
-## Security
-
-Never commit `.env`; it holds the bot token. If a token is ever exposed,
-regenerate it in the Discord Developer Portal.
+The league uses an older "pick the games" format, which is a league format you can no longer start in Sleeper. If your league does not use this format, this repo will not be of use to you.
