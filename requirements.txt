@@ -1,3 +1,6 @@
 nextcord==2.6.0
 requests==2.31.0
 python-dotenv==1.0.0
+# nextcord 2.6.0 imports pkg_resources, which setuptools removed in v81 and
+# Python 3.12+ no longer bundles. Pin below 81 so pkg_resources is available.
+setuptools<81

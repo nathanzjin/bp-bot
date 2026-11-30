@@ -36,6 +36,16 @@ bot.guild_id = int(GUILD_ID) if GUILD_ID else None
 async def on_ready():
     print(f"Logged in as {bot.user} (id: {bot.user.id})")
     print(f"Serving Sleeper league {LEAGUE_ID}")
+    # Push slash commands to Discord. Guild-scoped commands (when DISCORD_GUILD_ID
+    # is set) appear instantly; global commands can take up to an hour.
+    try:
+        if bot.guild_id:
+            await bot.sync_application_commands(guild_id=bot.guild_id)
+        else:
+            await bot.sync_application_commands()
+        print("Slash commands synced")
+    except Exception as exc:  # noqa: BLE001 - log and keep running
+        print(f"Command sync failed: {exc}")
     print("------------------------")
 
 
