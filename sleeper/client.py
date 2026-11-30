@@ -7,6 +7,7 @@ season state are cached because they are large and change rarely.
 from __future__ import annotations
 
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -34,6 +35,24 @@ query ($lid: String!, $r: Int!) {
   }
 }
 """
+
+# Per-player, per-game box scores for a whole week (current season only; Sleeper
+# does not serve historical NBA game stats). One row per player-game, with the
+# raw stat map we apply the league scoring weights to.
+_WEEKLY_STATS_QUERY = """
+query ($cat: String!, $ob: String!, $wk: Int!, $season: String!, $st: String!, $sport: String!) {
+  weekly_stats(category: $cat, order_by: $ob, week: $wk, season: $season, season_type: $st, sport: $sport) {
+    player_id
+    game_id
+    date
+    stats
+  }
+}
+"""
+
+# Categories counting toward a double/triple double; used only as a fallback if
+# Sleeper's stat line lacks the dd/td flags (it normally provides them).
+_DD_CATEGORIES = ("pts", "reb", "ast", "stl", "blk")
 
 
 class SleeperError(RuntimeError):
@@ -80,6 +99,20 @@ class Team:
 
 
 @dataclass
+class PlayerGame:
+    """One game a player played in a week, with its fantasy score."""
+
+    game_id: str
+    date: str | None
+    stats: dict
+    fantasy_points: float
+
+    @property
+    def played(self) -> bool:
+        return bool(self.stats) and (self.stats.get("min") or 0) > 0
+
+
+@dataclass
 class _Cache:
     value: Any = None
     fetched_at: float = 0.0
@@ -104,6 +137,10 @@ class SleeperClient:
         self._matchup_cache: dict[tuple[str, int], list[dict]] = {}
         self._matchup_fetched_at: dict[tuple[str, int], float] = {}
         self._owner_map_cache: dict[str, dict[int, str]] = {}
+        # week -> {player_id: [PlayerGame, ...]} for the current season.
+        self._weekly_games_cache: dict[int, dict[str, list[PlayerGame]]] = {}
+        self._weekly_games_fetched_at: dict[int, float] = {}
+        self._league_cache: _Cache = _Cache()
 
     # ---- low-level ------------------------------------------------------
 
@@ -167,10 +204,147 @@ class SleeperClient:
             return player_id
         return info.get("full_name") or player_id
 
+    def player_info(self, player_id: str) -> dict:
+        """Raw profile record for a player (name, team, position, age, etc.)."""
+        return self.get_players().get(player_id) or {}
+
+    def suggest_players(self, query: str, limit: int = 25) -> list[str]:
+        """Up to `limit` active player full names matching the typed query.
+
+        For slash-command autocomplete: accent-insensitive, prefix matches
+        first then substring, sorted so more prominent players (lower
+        search_rank) come first. Runs off the cached players file so it is
+        fast enough for per-keystroke calls.
+        """
+        q = _normalize(query)
+        active = [
+            info
+            for info in self.get_players().values()
+            if info.get("full_name") and info.get("team")
+        ]
+        active.sort(key=lambda i: i.get("search_rank") or 1_000_000)
+        if not q:
+            return [i["full_name"] for i in active[:limit]]
+
+        prefix: list[str] = []
+        other: list[str] = []
+        for info in active:
+            norm = _normalize(info["full_name"])
+            if norm.startswith(q):
+                prefix.append(info["full_name"])
+            elif q in norm:
+                other.append(info["full_name"])
+            if len(prefix) >= limit:
+                break
+        return (prefix + other)[:limit]
+
+    def find_player(self, query: str) -> tuple[str, str] | None:
+        """Find an active NBA player by name. Returns (player_id, full_name).
+
+        Matches case-insensitively and ignoring accents (so "Jokic" matches
+        "Nikola Jokić"): exact full name, then prefix, then substring. Only
+        considers players with a team, filtering out the many inactive/retired
+        entries in the players file.
+        """
+        q = _normalize(query)
+        if not q:
+            return None
+        players = self.get_players()
+        candidates = [
+            (pid, info.get("full_name"))
+            for pid, info in players.items()
+            if info.get("full_name") and info.get("team")
+        ]
+        for pred in (
+            lambda n: n == q,
+            lambda n: n.startswith(q),
+            lambda n: q in n,
+        ):
+            for pid, full in candidates:
+                if pred(_normalize(full)):
+                    return pid, full
+        return None
+
     # ---- league data ----------------------------------------------------
 
     def get_league(self) -> dict:
-        return self._get(f"league/{self.league_id}")
+        now = time.time()
+        if self._league_cache.value and now - self._league_cache.fetched_at < self.cache_ttl:
+            return self._league_cache.value
+        league = self._get(f"league/{self.league_id}")
+        self._league_cache = _Cache(league, now)
+        return league
+
+    def get_scoring_settings(self) -> dict:
+        """Non-zero scoring weights for the active league."""
+        return {k: v for k, v in (self.get_league().get("scoring_settings") or {}).items() if v}
+
+    def get_active_season(self) -> str:
+        """The current league's season (e.g. '2026'), read from the league."""
+        return str(self.get_league().get("season") or "")
+
+    def score_stats(self, stats: dict | None) -> float:
+        """Fantasy points for one game's stat line, per league scoring.
+
+        Sleeper's stat line already carries dd/td and point-bonus flags; we
+        apply the weights directly. If dd/td are somehow absent we derive them
+        from the box score as a fallback so scoring never silently undercounts.
+        """
+        if not stats:
+            return 0.0
+        scoring = self.get_scoring_settings()
+        s = dict(stats)
+        if "dd" not in s or "td" not in s:
+            doubles = sum(1 for c in _DD_CATEGORIES if (s.get(c) or 0) >= 10)
+            s.setdefault("dd", 1.0 if doubles >= 2 else 0.0)
+            s.setdefault("td", 1.0 if doubles >= 3 else 0.0)
+        if "bonus_pt_40p" not in s or "bonus_pt_50p" not in s:
+            pts = s.get("pts") or 0
+            s.setdefault("bonus_pt_40p", 1.0 if pts >= 40 else 0.0)
+            s.setdefault("bonus_pt_50p", 1.0 if pts >= 50 else 0.0)
+        return round(sum((s.get(k) or 0) * w for k, w in scoring.items()), 2)
+
+    def get_weekly_player_games(self, week: int) -> dict[str, list[PlayerGame]]:
+        """player_id -> list of that player's games this week, scored and sorted.
+
+        Current season only (Sleeper serves no historical NBA game stats).
+        Games are ordered by date so the last entry is the most recent game.
+        """
+        now = time.time()
+        cached = self._weekly_games_cache.get(week)
+        if cached is not None and now - self._weekly_games_fetched_at.get(week, 0) < self.cache_ttl:
+            return cached
+        data = self._graphql(
+            _WEEKLY_STATS_QUERY,
+            {
+                "cat": "stat",
+                "ob": "pts",
+                "wk": week,
+                "season": self.get_active_season(),
+                "st": "regular",
+                "sport": self.sport,
+            },
+        )
+        rows = data.get("weekly_stats") or []
+        by_player: dict[str, list[PlayerGame]] = {}
+        for row in rows:
+            pid = row.get("player_id")
+            if not pid:
+                continue
+            stats = row.get("stats") or {}
+            by_player.setdefault(pid, []).append(
+                PlayerGame(
+                    game_id=row.get("game_id"),
+                    date=row.get("date"),
+                    stats=stats,
+                    fantasy_points=self.score_stats(stats),
+                )
+            )
+        for pid in by_player:
+            by_player[pid].sort(key=lambda g: g.date or "")
+        self._weekly_games_cache[week] = by_player
+        self._weekly_games_fetched_at[week] = now
+        return by_player
 
     def get_teams(self) -> list[Team]:
         """Join rosters with users into Team objects."""
@@ -272,6 +446,16 @@ class SleeperClient:
                 managers[t.owner_id] = t.name
         return managers
 
+    def suggest_managers(self, query: str, limit: int = 25) -> list[str]:
+        """Current team labels matching the typed query, for autocomplete."""
+        labels = sorted(self.get_current_managers().values(), key=str.lower)
+        q = (query or "").strip().lower()
+        if not q:
+            return labels[:limit]
+        prefix = [n for n in labels if n.lower().startswith(q)]
+        other = [n for n in labels if q in n.lower() and not n.lower().startswith(q)]
+        return (prefix + other)[:limit]
+
     def get_manager_aliases(self) -> dict[str, set[str]]:
         """owner_id -> every name that owner has used across all seasons.
 
@@ -300,3 +484,9 @@ def _decimal(settings: dict, key: str) -> float:
     whole = settings.get(key, 0) or 0
     frac = settings.get(f"{key}_decimal", 0) or 0
     return float(whole) + float(frac) / 100.0
+
+
+def _normalize(text: str) -> str:
+    """Lowercase and strip accents for accent-insensitive name matching."""
+    decomposed = unicodedata.normalize("NFKD", text.strip().lower())
+    return "".join(c for c in decomposed if not unicodedata.combining(c))

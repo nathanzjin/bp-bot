@@ -13,6 +13,8 @@ and season-long analysis.
 | `/luck` | Each team's actual record vs. its "all-play" record (how it would do if it played every team every week). Positive luck = winning more than its scoring deserves. |
 | `/efficiency` | Lineup-efficiency leaderboard (Sleeper's "manager rating"): points scored vs. the max possible from the optimal lineup. Measures lineup decisions, not game-picking. |
 | `/h2h <manager_a> <manager_b>` | All-time head-to-head record between two managers, across every season of the league. Managers match by current team name, any past team name, or Sleeper display name (partial names work). |
+| `/player_efficiency <player> <manager>` | For the active season, how many points a manager got from a player (the game that counted each week) vs. the max possible (the player's best game that week), with a per-week breakdown. Flags players a manager never rostered or never started. Current season only, since Sleeper serves no historical NBA game stats. |
+| `/player_profile <player>` | Profile info (team, position, age, etc.) plus season fantasy production: games played, points per game, range, and consistency (standard deviation / coefficient of variation), with box-score averages. Active season only. |
 
 ## Setup
 
@@ -49,6 +51,8 @@ cogs/
   luck.py           /luck
   efficiency.py     /efficiency
   h2h.py            /h2h (all-time, across seasons)
+  player_efficiency.py  /player_efficiency (picked-game tracking, active season)
+  player_profile.py     /player_profile (player info + season fantasy stats)
   _common.py        Shared embed colour and guild-id config.
 ```
 

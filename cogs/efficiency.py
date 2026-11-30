@@ -3,10 +3,7 @@
 This is Sleeper's "manager rating": how much of your possible points you
 actually captured with your starting lineup. efficiency = fpts / ppts.
 
-Note: this measures lineup/bench decisions, not game-picking (the API does not
-expose which NBA game a player was locked into). The injury-default quirk can
-also inflate a team's potential points, so treat a single week with caution;
-the season total smooths that out.
+Based on each roster's official season fpts and ppts totals.
 """
 
 from __future__ import annotations
@@ -66,13 +63,10 @@ class Efficiency(Cog):
             description="\n".join(rows),
             color=EMBED_COLOR,
         )
-        embed.set_footer(
-            text="Note: not 100% accurate due to Sleeper API limitations"
-        )
         await inter.followup.send(embed=embed)
 
 
-def _clip(name: str, width: int = 18) -> str:
+def _clip(name: str, width: int = 24) -> str:
     return name if len(name) <= width else name[: width - 1] + "\u2026"
 
 

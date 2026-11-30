@@ -1,16 +1,16 @@
 """Season-long analysis derived from weekly matchup data.
 
-All of this is computed from the matchups endpoint, which is reliable for the
-league's game-pick format because scoring is based on points actually
-accumulated. None of it depends on which real NBA game a manager picked (the
-API does not expose that).
+All of this is computed from weekly matchup data sourced via the client's
+GraphQL matchup_legs_raw query, whose points reflect the picks that actually
+count for this league's game-pick format.
 """
 
 from __future__ import annotations
 
+import statistics
 from dataclasses import dataclass, field
 
-from .client import SleeperClient
+from .client import PlayerGame, SleeperClient
 
 
 @dataclass
@@ -218,12 +218,7 @@ class AllTimeMeeting:
 
 @dataclass
 class AllTimeH2H:
-    """Aggregated history between two owners across every league season.
-
-    Win/loss is the trustworthy figure (it is what the league records). Points
-    are kept for context but can be distorted by the game-pick format's
-    injury-default behaviour, so they are reported as secondary.
-    """
+    """Aggregated history between two owners across every league season."""
 
     owner_a: str
     owner_b: str
@@ -306,3 +301,197 @@ def _roster_for_owner(owner_by_roster: dict[int, str], owner_id: str) -> int | N
         if oid == owner_id:
             return rid
     return None
+
+
+# ----- per-player picked-game analysis (active season only) ----------------
+
+
+@dataclass
+class PlayerWeek:
+    """A player's contribution to a manager in one week."""
+
+    week: int
+    got: float          # fantasy points from the game that actually counted
+    best: float         # best of the player's games that week
+    games_played: int   # how many games the player played that week
+    picked_best: bool   # whether the counted game was the player's best
+
+
+@dataclass
+class PlayerReport:
+    """Result of /player analysis, including which safeguard case applies.
+
+    status is one of:
+      'started'      - started >=1 week; weeks is populated
+      'benched'      - on the roster but never started
+      'not_rostered' - never on this manager's roster this season
+    """
+
+    status: str
+    weeks: list[PlayerWeek] = field(default_factory=list)
+    rostered_by: list[str] = field(default_factory=list)  # labels, for the hint
+
+    @property
+    def total_got(self) -> float:
+        return round(sum(w.got for w in self.weeks), 2)
+
+    @property
+    def total_best(self) -> float:
+        return round(sum(w.best for w in self.weeks), 2)
+
+    @property
+    def weeks_started(self) -> int:
+        return len(self.weeks)
+
+    @property
+    def capture_pct(self) -> float:
+        if self.total_best <= 0:
+            return 0.0
+        return self.total_got / self.total_best
+
+
+def _resolve_counted_game(
+    games: list[PlayerGame], picked_game_id: str | None
+) -> PlayerGame | None:
+    """Pick the game that actually counted, per the league's rules.
+
+    If the picked game was played, it counts. Otherwise (DNP/injury, or no pick
+    recorded) Sleeper falls back to the player's last played game that week.
+    """
+    if not games:
+        return None
+    played = [g for g in games if g.played]
+    if picked_game_id:
+        match = next((g for g in games if g.game_id == picked_game_id), None)
+        if match and match.played:
+            return match
+    return played[-1] if played else None
+
+
+def player_report(
+    client: SleeperClient,
+    player_id: str,
+    owner_id: str,
+    through_week: int,
+) -> PlayerReport:
+    """Season-to-date picked-game analysis for one player and one manager.
+
+    Only counts weeks the player both was on this manager's roster and was
+    started. Classifies into started / benched / not_rostered for the caller
+    to message appropriately.
+    """
+    teams = client.get_teams()
+    owner_by_roster = {t.roster_id: t.owner_id for t in teams}
+    roster_id = _roster_for_owner(owner_by_roster, owner_id)
+
+    ever_rostered = False
+    ever_started = False
+    weeks: list[PlayerWeek] = []
+
+    for week in range(1, through_week + 1):
+        legs = client.get_matchups(week)
+        if not legs or all((lg.get("points") or 0) == 0 for lg in legs):
+            continue
+        leg = next((lg for lg in legs if lg["roster_id"] == roster_id), None)
+        if leg is None:
+            continue
+
+        on_roster = player_id in (leg.get("players") or [])
+        started = player_id in (leg.get("starters") or [])
+        if on_roster:
+            ever_rostered = True
+        if not started:
+            continue
+        ever_started = True
+
+        games = client.get_weekly_player_games(week).get(player_id, [])
+        picked_gid = (leg.get("starters_games") or {}).get(player_id)
+        counted = _resolve_counted_game(games, picked_gid)
+        got = counted.fantasy_points if counted else 0.0
+        best = max((g.fantasy_points for g in games if g.played), default=0.0)
+        weeks.append(
+            PlayerWeek(
+                week=week,
+                got=got,
+                best=best,
+                games_played=sum(1 for g in games if g.played),
+                picked_best=bool(counted) and abs(got - best) < 0.01,
+            )
+        )
+
+    if ever_started:
+        return PlayerReport(status="started", weeks=weeks)
+
+    if ever_rostered:
+        return PlayerReport(status="benched")
+
+    # Never on this manager's roster: find who did roster the player (hint).
+    rostered_by = _rostered_by_labels(client, player_id, through_week)
+    return PlayerReport(status="not_rostered", rostered_by=rostered_by)
+
+
+def _rostered_by_labels(client: SleeperClient, player_id: str, through_week: int) -> list[str]:
+    """Team labels of any manager who rostered this player at any point."""
+    teams = {t.roster_id: t.name for t in client.get_teams()}
+    found: dict[int, bool] = {}
+    for week in range(1, through_week + 1):
+        legs = client.get_matchups(week)
+        if not legs or all((lg.get("points") or 0) == 0 for lg in legs):
+            continue
+        for lg in legs:
+            if player_id in (lg.get("players") or []):
+                found[lg["roster_id"]] = True
+        if found:
+            break  # one scored week is enough to identify owners
+    return [teams[rid] for rid in found if rid in teams]
+
+
+# ----- season-wide player profile (active season only) ---------------------
+
+# Box-score categories to average for the profile line.
+_PROFILE_BOX = ("pts", "reb", "ast", "stl", "blk", "to", "min")
+
+
+@dataclass
+class PlayerProfile:
+    """Season-to-date per-game fantasy production for one player."""
+
+    games_played: int
+    fp_avg: float
+    fp_stdev: float
+    fp_min: float
+    fp_max: float
+    fp_cv: float  # coefficient of variation (stdev / mean), a consistency gauge
+    box_avgs: dict[str, float] = field(default_factory=dict)
+
+
+def player_profile(client: SleeperClient, player_id: str, through_week: int) -> PlayerProfile | None:
+    """Aggregate every game a player played this season into a profile.
+
+    Returns None if the player has no played games this season. Uses population
+    stdev (we have the whole season to date, not a sample).
+    """
+    fps: list[float] = []
+    box: dict[str, list[float]] = {k: [] for k in _PROFILE_BOX}
+    for week in range(1, through_week + 1):
+        for game in client.get_weekly_player_games(week).get(player_id, []):
+            if not game.played:
+                continue
+            fps.append(game.fantasy_points)
+            for k in _PROFILE_BOX:
+                box[k].append(game.stats.get(k) or 0)
+
+    if not fps:
+        return None
+
+    avg = statistics.mean(fps)
+    stdev = statistics.pstdev(fps) if len(fps) > 1 else 0.0
+    return PlayerProfile(
+        games_played=len(fps),
+        fp_avg=round(avg, 1),
+        fp_stdev=round(stdev, 1),
+        fp_min=round(min(fps), 1),
+        fp_max=round(max(fps), 1),
+        fp_cv=round(stdev / avg, 3) if avg else 0.0,
+        box_avgs={k: round(statistics.mean(v), 1) for k, v in box.items()},
+    )

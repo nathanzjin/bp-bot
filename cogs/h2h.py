@@ -4,10 +4,9 @@ Covers every season of the league (the league grew from 8 to 10 teams), keyed
 on Sleeper owner id so managers are tracked across seasons even when their
 team name changes.
 
-Win/loss is the headline because it is what the league records. Points are
-shown as context only: the game-pick format can distort per-game point totals
-(an injured player may default to a prior game and score 0), so the series
-record is the trustworthy figure.
+Scores come from the GraphQL matchup_legs_raw source, which reflects the picks
+that actually count, so both the win/loss record and the point totals are
+accurate.
 """
 
 from __future__ import annotations
@@ -34,10 +33,10 @@ class H2H(Cog):
         self,
         inter: Interaction,
         manager_a: str = SlashOption(
-            name="manager_a", description="First team (name or part of it)"
+            name="manager_a", description="First team (name or part of it)", autocomplete=True
         ),
         manager_b: str = SlashOption(
-            name="manager_b", description="Second team (name or part of it)"
+            name="manager_b", description="Second team (name or part of it)", autocomplete=True
         ),
     ) -> None:
         await inter.response.defer()
@@ -110,8 +109,22 @@ class H2H(Cog):
             description="\n".join([series, meetings_line, points_line, "", *lines]),
             color=EMBED_COLOR,
         )
-        embed.set_footer(text="Disclaimer: Weekly points aren't always accurately recorded on Sleeper API")
         await inter.followup.send(embed=embed)
+
+    @h2h.on_autocomplete("manager_a")
+    async def autocomplete_manager_a(self, inter: Interaction, manager_a: str) -> None:
+        await self._suggest(inter, manager_a)
+
+    @h2h.on_autocomplete("manager_b")
+    async def autocomplete_manager_b(self, inter: Interaction, manager_b: str) -> None:
+        await self._suggest(inter, manager_b)
+
+    async def _suggest(self, inter: Interaction, query: str) -> None:
+        try:
+            names = self.bot.sleeper.suggest_managers(query or "")
+        except Exception:
+            names = []
+        await inter.response.send_autocomplete(names)
 
 
 def _match(aliases: dict[str, set[str]], query: str) -> str | None:
