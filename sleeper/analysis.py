@@ -482,6 +482,69 @@ def _roster_for_owner(owner_by_roster: dict[int, str], owner_id: str) -> int | N
     return None
 
 
+# ----- best/worst pick leaderboard (active season only) --------------------
+
+
+@dataclass
+class WeeklyPickCount:
+    """One manager's best/worst pick counts in a single week."""
+
+    roster_id: int
+    week: int
+    best: int
+    worst: int
+    eligible: int  # started players who had 2+ games that week
+
+
+def pick_week_performances(client: SleeperClient, through_week: int) -> list[WeeklyPickCount]:
+    """Per-(roster, week) best/worst pick counts across the active season.
+
+    For each started player who played 2+ games that week (a real choice
+    existed), the counted game is classified: "best" if it equals the player's
+    highest game that week, "worst" if it equals the lowest. The counted game
+    is the picked game if the player played it, otherwise the last game they
+    played (Sleeper's injury-default fallback), matching Sleeper's own report.
+
+    Returns one WeeklyPickCount per roster per scored week; the max best/worst
+    in a week equals the number of eligible starters (up to ~9).
+    """
+    out: list[WeeklyPickCount] = []
+    for week in range(1, through_week + 1):
+        legs = client.get_matchups(week)
+        if not legs or all((lg.get("points") or 0) == 0 for lg in legs):
+            continue
+        games_by_player = client.get_weekly_player_games(week)
+        for leg in legs:
+            rid = leg["roster_id"]
+            sg = leg.get("starters_games") or {}
+            best = worst = eligible = 0
+            for pid in leg.get("starters") or []:
+                played = [g for g in games_by_player.get(pid, []) if g.played]
+                if len(played) < 2:
+                    continue  # no choice to make
+                counted = _counted_game(games_by_player.get(pid, []), sg.get(pid), played)
+                if counted is None:
+                    continue
+                eligible += 1
+                fps = [g.fantasy_points for g in played]
+                got = counted.fantasy_points
+                if got == max(fps):
+                    best += 1
+                elif got == min(fps):
+                    worst += 1
+            out.append(WeeklyPickCount(rid, week, best, worst, eligible))
+    return out
+
+
+def _counted_game(all_games: list[PlayerGame], picked_gid: str | None, played: list[PlayerGame]):
+    """The game that counted: picked if played, else last played game."""
+    if picked_gid:
+        match = next((g for g in all_games if g.game_id == picked_gid), None)
+        if match and match.played:
+            return match
+    return played[-1] if played else None
+
+
 # ----- per-player picked-game analysis (active season only) ----------------
 
 
