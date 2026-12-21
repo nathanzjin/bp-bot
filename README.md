@@ -9,7 +9,7 @@ and season-long analysis.
 | Command | What it does |
 |---------|--------------|
 | `/standings` | League standings sorted by record, then points for. |
-| `/power` | Power rankings by total points scored (with per-game average). |
+| `/power_ranking` | Composite strength ranking (schedule-independent). Blends standardized z-scores of recent form (last-3-weeks all-play, 45%), season-long all-play (35%), and scoring power (season average points, 20%), in the spirit of a columnist's power ranking. Record, schedule, and lineup efficiency are excluded. Active season only. |
 | `/luck` | Each team's actual record vs. its "all-play" record (how it would do if it played every team every week). Positive luck = winning more than its scoring deserves. |
 | `/efficiency` | Lineup-efficiency leaderboard (Sleeper's "manager rating"): points scored vs. the max possible from the optimal lineup. Measures lineup decisions, not game-picking. |
 | `/h2h <manager_a> <manager_b>` | All-time head-to-head record between two managers, across every season of the league. Managers match by current team name, any past team name, or Sleeper display name (partial names work). |
@@ -48,7 +48,7 @@ sleeper/
   analysis.py       Season analysis: weekly results, all-play records, head-to-head.
 cogs/
   standings.py      /standings
-  power.py          /power
+  power.py          /power_ranking (composite form-weighted strength rating)
   luck.py           /luck
   efficiency.py     /efficiency
   h2h.py            /h2h (all-time, across seasons)

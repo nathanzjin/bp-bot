@@ -225,6 +225,123 @@ def all_play_records(data: SeasonData) -> dict[int, AllPlayRecord]:
     return records
 
 
+# Power-ranking factor weights, in the spirit of a columnist's ranking:
+# recent form leads, season-long quality is the baseline, scoring power rewards
+# high ceilings. Consistency is shown as context but not scored (it was
+# over-penalizing high-ceiling teams).
+_W_RECENT = 0.45   # last-3-weeks all-play (form / "who's hot")
+_W_SEASON = 0.35   # season-long all-play (body of work)
+_W_SCORING = 0.20  # season average points (raw output / ceiling)
+_RECENT_WINDOW = 3
+
+
+@dataclass
+class PowerRating:
+    """A team's composite strength rating and its component inputs.
+
+    rating is a weighted sum of z-scores (standardized across the league):
+    recent form (last-3-weeks all-play), season all-play, and scoring power
+    (season average points). Weights favour recent form, like a columnist's
+    power ranking. Record, schedule, and lineup efficiency are excluded; stdev
+    is reported for context only, not scored.
+    """
+
+    roster_id: int
+    rating: float
+    recent_allplay: float
+    season_allplay: float
+    avg_fp: float
+    stdev: float
+
+
+def _zscores(values: list[float]) -> list[float]:
+    """Standardize to mean 0, stdev 1. All-equal input yields all zeros."""
+    if len(values) < 2:
+        return [0.0] * len(values)
+    mean = statistics.mean(values)
+    sd = statistics.pstdev(values)
+    if sd == 0:
+        return [0.0] * len(values)
+    return [(v - mean) / sd for v in values]
+
+
+def _allplay_over_weeks(data: SeasonData, weeks: set[int]) -> dict[int, float]:
+    """All-play win % for each roster restricted to the given weeks."""
+    wins: dict[int, float] = {rid: 0.0 for rid in data.rosters()}
+    games: dict[int, int] = {rid: 0 for rid in data.rosters()}
+    weekly: dict[int, list[tuple[int, float]]] = {}
+    for rid, results in data.by_roster.items():
+        for res in results:
+            if res.week in weeks:
+                weekly.setdefault(res.week, []).append((rid, res.points))
+    for scores in weekly.values():
+        for rid, pts in scores:
+            for orid, opts in scores:
+                if orid == rid:
+                    continue
+                games[rid] += 1
+                if pts > opts:
+                    wins[rid] += 1
+                elif pts == opts:
+                    wins[rid] += 0.5
+    return {rid: (wins[rid] / games[rid] if games[rid] else 0.0) for rid in data.rosters()}
+
+
+def power_rating(data: SeasonData) -> dict[int, PowerRating]:
+    """Composite strength rating per roster (columnist-style weighted z-scores).
+
+    Factors (each standardized across the league, then weighted):
+      - recent form: all-play over the last few weeks (weight 0.45)
+      - season all-play: full-season all-play (weight 0.35)
+      - scoring power: season average points (weight 0.20)
+
+    The recent window is the last `_RECENT_WINDOW` scored weeks, or all scored
+    weeks if fewer have been played. Raises ValueError if no weeks are scored.
+    """
+    if not data.weeks:
+        raise ValueError("no scored weeks")
+
+    season_ap = all_play_records(data)
+    recent_weeks = set(sorted(data.weeks)[-_RECENT_WINDOW:])
+    recent_ap_map = _allplay_over_weeks(data, recent_weeks)
+
+    rid_order: list[int] = []
+    recent_vals: list[float] = []
+    season_vals: list[float] = []
+    avg_vals: list[float] = []
+    stdev_vals: list[float] = []
+    for rid in data.rosters():
+        pts = [r.points for r in data.results_for(rid)]
+        if not pts:
+            continue
+        rid_order.append(rid)
+        recent_vals.append(recent_ap_map[rid])
+        season_vals.append(season_ap[rid].win_pct)
+        avg_vals.append(statistics.mean(pts))
+        stdev_vals.append(statistics.pstdev(pts) if len(pts) > 1 else 0.0)
+
+    z_recent = _zscores(recent_vals)
+    z_season = _zscores(season_vals)
+    z_scoring = _zscores(avg_vals)
+
+    ratings: dict[int, PowerRating] = {}
+    for i, rid in enumerate(rid_order):
+        rating = (
+            _W_RECENT * z_recent[i]
+            + _W_SEASON * z_season[i]
+            + _W_SCORING * z_scoring[i]
+        )
+        ratings[rid] = PowerRating(
+            roster_id=rid,
+            rating=rating,
+            recent_allplay=recent_vals[i],
+            season_allplay=season_vals[i],
+            avg_fp=avg_vals[i],
+            stdev=stdev_vals[i],
+        )
+    return ratings
+
+
 @dataclass
 class HeadToHead:
     """Aggregated history between two specific rosters."""
