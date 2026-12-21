@@ -16,7 +16,9 @@ load_dotenv()
 
 BOT_TOKEN = os.getenv("DISCORD_TOKEN")
 LEAGUE_ID = os.getenv("SLEEPER_LEAGUE_ID")
-GUILD_ID = os.getenv("DISCORD_GUILD_ID") or None
+# DISCORD_GUILD_ID may be a single id or a comma-separated list of servers
+# (e.g. a test server and the league server). Empty = register globally.
+GUILD_IDS = [int(p) for p in (os.getenv("DISCORD_GUILD_ID") or "").split(",") if p.strip()]
 
 if not BOT_TOKEN:
     raise SystemExit("DISCORD_TOKEN is not set. Copy .env.example to .env and fill it in.")
@@ -28,8 +30,8 @@ bot = Bot(intents=intents)
 
 # Shared, cached Sleeper client used by all cogs.
 bot.sleeper = SleeperClient(league_id=LEAGUE_ID)
-# Guild ID for fast, per-server slash command registration (optional).
-bot.guild_id = int(GUILD_ID) if GUILD_ID else None
+# Guild IDs for fast, per-server slash command registration (empty = global).
+bot.guild_ids = GUILD_IDS
 
 
 @bot.event
@@ -39,11 +41,13 @@ async def on_ready():
     # Push slash commands to Discord. Guild-scoped commands (when DISCORD_GUILD_ID
     # is set) appear instantly; global commands can take up to an hour.
     try:
-        if bot.guild_id:
-            await bot.sync_application_commands(guild_id=bot.guild_id)
+        if bot.guild_ids:
+            for gid in bot.guild_ids:
+                await bot.sync_application_commands(guild_id=gid)
+            print(f"Slash commands synced to guilds: {bot.guild_ids}")
         else:
             await bot.sync_application_commands()
-        print("Slash commands synced")
+            print("Slash commands synced globally")
     except Exception as exc:  # noqa: BLE001 - log and keep running
         print(f"Command sync failed: {exc}")
     print("------------------------")
