@@ -1,10 +1,14 @@
 """/picks - best/worst single-week game-pick leaderboard (active season).
 
 In this league you pick which of a player's games counts each week. For a
-started player who played 2+ games, picking their highest game is a "best pick"
-and their lowest is a "worst pick". This ranks the top 3 single-week showings
-across the season: the manager-weeks with the most worst picks and the most
-best picks. Ties are broken by the earliest week.
+started player who played 2+ games, the counted game being their highest is a
+"best pick" and their lowest is a "worst pick". This ranks the top 3 single-week
+showings across the season (most worst, most best), ties broken by earliest week.
+
+Note: this is the bot's own definition and will differ from Sleeper's in-app
+weekly report. The public API does not reveal whether a game was actively
+picked by the manager or auto-defaulted by the app, so auto-defaulted games are
+graded here the same as deliberate picks - Sleeper appears to exclude them.
 """
 
 from __future__ import annotations
@@ -58,8 +62,8 @@ class Picks(Cog):
             inline=False,
         )
         embed.set_footer(
-            text="A pick is worst/best when the counted game was the player's lowest/highest "
-            "that week (players with 2+ games only). Ties broken by earliest week."
+            text="Worst/best = counted game was the player's lowest/highest that week "
+            "(2+ game players only). Bot's own metric; differs from Sleeper's in-app report."
         )
         await inter.followup.send(embed=embed)
 

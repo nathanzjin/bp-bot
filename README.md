@@ -16,7 +16,7 @@ and season-long analysis.
 | `/player_efficiency <player> <manager>` | For the active season, how many points a manager got from a player (the game that counted each week) vs. the max possible (the player's best game that week), with a per-week breakdown. Flags players a manager never rostered or never started. Current season only, since Sleeper serves no historical NBA game stats. |
 | `/player_profile <player>` | Profile info (team, position, age, etc.) plus season fantasy production: games played, points per game, range, and consistency (standard deviation / coefficient of variation), with box-score averages. Active season only. |
 | `/schedule_swap <manager>` | How every team's record would look if they had played the chosen manager's schedule this season (each team keeps its own weekly scores, but faces that manager's opponents). Shows schedule luck. Active season only. |
-| `/picks` | Single-week game-pick leaderboard: the top 3 manager-weeks with the most "worst" picks (counted game was a started player's lowest that week) and the most "best" picks (their highest), among players who played 2+ games. Ties broken by earliest week. Active season only. |
+| `/picks` | Single-week game-pick leaderboard: the top 3 manager-weeks with the most "worst" picks (counted game was a started player's lowest that week) and the most "best" picks (their highest), among players who played 2+ games. Ties broken by earliest week. Active season only. This is the bot's own metric and differs from Sleeper's in-app report (the API can't tell an actively-picked game from an app auto-default, which Sleeper appears to exclude). |
 
 ## Setup
 
