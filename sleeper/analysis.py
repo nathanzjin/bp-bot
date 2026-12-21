@@ -132,6 +132,68 @@ class AllPlayRecord:
         return (self.wins + 0.5 * self.ties) / self.total
 
 
+@dataclass
+class SwapRecord:
+    """A roster's record when replayed against another roster's schedule."""
+
+    roster_id: int
+    wins: int
+    losses: int
+    ties: int
+
+    @property
+    def record(self) -> str:
+        if self.ties:
+            return f"{self.wins}-{self.losses}-{self.ties}"
+        return f"{self.wins}-{self.losses}"
+
+    @property
+    def win_pct(self) -> float:
+        total = self.wins + self.losses + self.ties
+        if total == 0:
+            return 0.0
+        return (self.wins + 0.5 * self.ties) / total
+
+
+def schedule_swap(data: SeasonData, reference_roster: int) -> dict[int, SwapRecord]:
+    """Record each roster would have, playing the reference roster's schedule.
+
+    Every roster keeps its own weekly scores but faces, each week, the opponent
+    the reference roster actually faced (and that opponent's actual score). When
+    a roster would be scheduled against itself, it faces the reference roster
+    instead (you cannot play yourself).
+    """
+    # The reference schedule: week -> (opponent_roster_id, opponent_points).
+    schedule: dict[int, tuple[int | None, float]] = {}
+    for res in data.results_for(reference_roster):
+        schedule[res.week] = (res.opponent_roster_id, res.opponent_points or 0.0)
+
+    # Each roster's own score per week.
+    own_scores: dict[int, dict[int, float]] = {}
+    for rid in data.rosters():
+        own_scores[rid] = {r.week: r.points for r in data.results_for(rid)}
+    ref_scores = own_scores.get(reference_roster, {})
+
+    records: dict[int, SwapRecord] = {}
+    for rid in data.rosters():
+        wins = losses = ties = 0
+        for week, (opp_rid, opp_pts) in schedule.items():
+            my = own_scores[rid].get(week)
+            if my is None:
+                continue
+            # Can't play yourself: face the reference roster that week instead.
+            if opp_rid == rid:
+                opp_pts = ref_scores.get(week, 0.0)
+            if my > opp_pts:
+                wins += 1
+            elif my < opp_pts:
+                losses += 1
+            else:
+                ties += 1
+        records[rid] = SwapRecord(rid, wins, losses, ties)
+    return records
+
+
 def all_play_records(data: SeasonData) -> dict[int, AllPlayRecord]:
     """For each week, score every roster against every other roster.
 

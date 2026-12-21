@@ -15,6 +15,7 @@ and season-long analysis.
 | `/h2h <manager_a> <manager_b>` | All-time head-to-head record between two managers, across every season of the league. Managers match by current team name, any past team name, or Sleeper display name (partial names work). |
 | `/player_efficiency <player> <manager>` | For the active season, how many points a manager got from a player (the game that counted each week) vs. the max possible (the player's best game that week), with a per-week breakdown. Flags players a manager never rostered or never started. Current season only, since Sleeper serves no historical NBA game stats. |
 | `/player_profile <player>` | Profile info (team, position, age, etc.) plus season fantasy production: games played, points per game, range, and consistency (standard deviation / coefficient of variation), with box-score averages. Active season only. |
+| `/schedule_swap <manager>` | How every team's record would look if they had played the chosen manager's schedule this season (each team keeps its own weekly scores, but faces that manager's opponents). Shows schedule luck. Active season only. |
 
 ## Setup
 
@@ -53,6 +54,7 @@ cogs/
   h2h.py            /h2h (all-time, across seasons)
   player_efficiency.py  /player_efficiency (picked-game tracking, active season)
   player_profile.py     /player_profile (player info + season fantasy stats)
+  schedule_swap.py      /schedule_swap (replay the field on one manager's schedule)
   _common.py        Shared embed colour and guild-id config.
 ```
 
